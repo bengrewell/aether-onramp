@@ -38,21 +38,29 @@ find the following.
    default version included with OnRamp is simplified to run
    everything on a single server (the one you've cloned the
    repo onto). Example multi-node inventories are commented out.
+   To keep connection passwords out of ``hosts.ini``, OnRamp also
+   ships an optional Ansible Vault example at
+   ``group_vars/all/vault.yml.example``; follow the instructions in
+   that file to supply credentials via encrypted ``vault_password``
+   and ``vault_sudo_password`` variables. This step is optional and
+   disabled by default, so the default single-node setup works
+   without it.
 
-OnRamp is officially supported on Ubuntu 22.04 and Ubuntu 24.04.
-Install the prerequisites, including Ansible, from the Ubuntu package
-repository on those releases:
-
-```
-$ sudo apt update
-$ sudo apt install sshpass ansible make git
-```
-
-Aether OnRamp assumes Ansible is installed. (See the
+See the
 [Aether Guide](https://docs.aetherproject.org/onramp/start.html#prep-environment)
-for instructions on doing this, along with additional guidance if this
-is your first attempt to install OnRamp.) Then, once you edit ``hosts.ini`` to
-match your local details, type the following to verify the setup:
+for the supported operating systems and the prerequisites, including
+Ansible, along with additional guidance if this is your first attempt
+to install OnRamp. OnRamp requires ansible-core 2.16 or newer. On
+Ubuntu 22.04, the ``ansible`` package from the Ubuntu archive (2.10)
+is too old, so install Ansible from the Ansible PPA instead:
+
+```
+$ sudo add-apt-repository --yes --update ppa:ansible/ansible
+$ sudo apt install ansible
+```
+
+Once you edit ``hosts.ini`` to match your local details, type the
+following to verify the setup:
 
 ```
 $ make aether-pingall
@@ -62,11 +70,10 @@ $ make aether-pingall
 
 Edit ``vars/main.yml`` to reflect your local scenario. For
 the Quick Start deployment, this means setting variable
-``data_iface`` to your server's network interface. Note there are
-**two** lines that define this variable, one in the ``core`` section
-and one in the ``gnbsim`` section. You also need to set the
-IP address of the AMF (in the ``core`` section) to your servers's
-IP address.
+``data_iface`` in the ``gnbsim`` section to your server's network
+interface (the core finds its interface from the default route).
+You also need to set the IP address of the AMF (in the ``core``
+section) to your servers's IP address.
 
 You are now ready to install a one-node Kubernetes cluster. Type:
 

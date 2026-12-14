@@ -219,10 +219,13 @@ check_pf_tuning() {
   fi
 
   pause_output=$(ethtool -a "$pf_iface" 2>/dev/null || true)
-  if [[ "$pause_output" == *"RX: on"* ]] && [[ "$pause_output" == *"TX: on"* ]]; then
-    pass "$pf_iface pause parameters have RX/TX on"
+  if grep -Eq '^(RX|TX):[[:space:]]+on$' <<<"$pause_output"; then
+    fail "$pf_iface has pause on, expected rx off tx off"
+  elif grep -Eq '^RX:[[:space:]]+off$' <<<"$pause_output" &&
+       grep -Eq '^TX:[[:space:]]+off$' <<<"$pause_output"; then
+    pass "$pf_iface pause parameters have RX/TX off"
   else
-    warn "could not confirm pause parameters RX/TX on for $pf_iface"
+    warn "could not confirm pause parameters RX/TX off for $pf_iface"
   fi
 }
 
@@ -289,6 +292,7 @@ main() {
   check_marker
   check_unit_enabled_active vf-bootstrap.service active
   check_unit_enabled_active pf-tuning.service active
+  check_unit_enabled_active ocudu-runtime-tuning.service active
   check_unit_enabled_active "$ptp4l_unit" active
   check_unit_enabled_active "$phc2sys_unit" active
   check_time_sync_conflicts
@@ -313,6 +317,7 @@ main() {
   check_phc_device "$phc_device"
 
   check_recent_logs vf-bootstrap.service
+  check_recent_logs ocudu-runtime-tuning.service
   check_recent_logs pf-tuning.service
   check_recent_logs "$ptp4l_unit"
   check_recent_logs "$phc2sys_unit"

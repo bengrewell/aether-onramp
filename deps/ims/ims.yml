@@ -1,6 +1,6 @@
 ---
 
-- name: provision router
+- name: provision ims
   hosts: all
   gather_facts: true
 
@@ -10,4 +10,4 @@
   environment: "{{ proxy_env }}"
 
   roles:
-    - router
+    - ims

@@ -1,31 +1,13 @@
 ---
 
-# Resolve `core.data_iface` from the default-route interface when it
-# is unset or left at one of the stock defaults. See the router
-# role's install.yml for the full rationale.
-- name: derive core.data_iface from default-route interface when unset
-  ansible.builtin.set_fact:
-    core: "{{ core | combine({'data_iface': ansible_default_ipv4.interface}) }}"
-  when:
-    - inventory_hostname in groups['master_nodes']
-    - ansible_default_ipv4.interface is defined
-    - core.data_iface is not defined or core.data_iface in ['', 'data']
-
-- name: validate core.data_iface is set and exists on this host
-  ansible.builtin.fail:
-    msg: >-
-      core.data_iface (={{ core.data_iface | default('<unset>') | to_json }}) is
-      not a valid network interface on this host. Either it was left
-      at a placeholder and no IPv4 default route was available to
-      derive from, or the configured value does not match any
-      interface in ansible_interfaces ({{ ansible_interfaces | join(', ') }}).
-      Set core.data_iface in vars/main.yml to the data-plane
-      interface name on the target node.
-  when:
-    - inventory_hostname in groups['master_nodes']
-    - (core.data_iface is not defined)
-      or (core.data_iface in ['', 'data'])
-      or (core.data_iface not in (ansible_interfaces | default([])))
+# Interpret core.networks and core.upf.instances and check them against this
+# host before anything is installed. The router and additional-UPF roles
+# import the same task file, so all three read one resolved description of
+# the UPF's networking and fail with the same messages.
+- name: resolve UPF networking
+  import_role:
+    name: preflight
+    tasks_from: upf_networks.yml
 
 # kubernetes.core modules (helm, k8s, k8s_info, etc.) require the python
 # `kubernetes` client library, which is NOT pulled in by a stock apt
@@ -62,99 +44,15 @@
       Run the k8s provisioning flow first, or set kubeconfig_source to a valid
       cluster kubeconfig path on the target host.
 
-- name: check configured VF resources for built-in UPF
-  block:
-    - name: Get number of configured VFs for interface {{ core.data_iface }}
-      command:
-        argv:
-          - ip
-          - -d
-          - link
-          - show
-          - "{{ core.data_iface }}"
-      register: vf_status
-      changed_when: false
-      failed_when: false
-
-    - debug:
-        var: vf_status.stdout_lines
-
-    - name: verify the required VF resources are configured on {{ core.data_iface }}
-      ansible.builtin.assert:
-        that:
-          - (vf_status.stdout | regex_findall('(?m)^\s+vf\s+\d+') | length) >= 2
-
-  when: inventory_hostname in groups['master_nodes'] and core.upf.mode == "dpdk"
-
-- name: find {{ core.data_iface }}'s subnet for RAN
-  command:
-    argv:
-      - ip
-      - -o
-      - route
-      - show
-      - dev
-      - "{{ core.data_iface }}"
-  register: result
-  changed_when: false
-  failed_when: false
-  when: inventory_hostname in groups['master_nodes']
-  become: true
-
-- name: verify {{ core.data_iface }}'s subnet can be derived for RAN
-  ansible.builtin.assert:
-    that:
-      - result.rc == 0
-      - (result.stdout_lines | default([]) | select('search', ' proto kernel ') | list | length) > 0
-    fail_msg: >-
-      Unable to derive ran_subnet from interface {{ core.data_iface }}.
-      Ensure core.data_iface is valid or set core.ran_subnet explicitly.
-  when:
-    - inventory_hostname in groups['master_nodes']
-    - core.ran_subnet == ''
-
-- set_fact:
-    ran_subnet: >-
-      {{
-        (
-          result.stdout_lines
-          | default([])
-          | select('search', ' proto kernel ')
-          | map('regex_search', '^[^ ]+')
-          | list
-          | first
-          | default('')
-        ) if (core.ran_subnet == '') else core.ran_subnet
-      }}
-    access_gw: "{{ core.upf.access_subnet | split('/') | first }}"
-    access_ip: "{{ core.upf.default_upf.ip.access + '/' + (core.upf.access_subnet | split('/') | last) }}"
-    core_gw: "{{ core.upf.core_subnet | split('/') | first }}"
-    core_ip: "{{ core.upf.default_upf.ip.core + '/' + (core.upf.core_subnet | split('/') | last) }}"
-  when: inventory_hostname in groups['master_nodes']
-
-- name: validate ran_subnet is in valid CIDR format
-  ansible.builtin.assert:
-    that:
-      - ran_subnet is defined
-      - ran_subnet | length > 0
-      - ran_subnet is match('^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])/[0-9]{1,2}$')
-      - (ran_subnet | split('/') | last | int) >= 8
-      - (ran_subnet | split('/') | last | int) <= 30
-      - >-
-        ((
-          (ran_subnet.split('/')[0].split('.')[0] | int) * 16777216 +
-          (ran_subnet.split('/')[0].split('.')[1] | int) * 65536 +
-          (ran_subnet.split('/')[0].split('.')[2] | int) * 256 +
-          (ran_subnet.split('/')[0].split('.')[3] | int)
-        ) % (2 ** (32 - (ran_subnet.split('/')[1] | int)))) == 0
-    fail_msg: >-
-      Invalid ran_subnet '{{ ran_subnet }}'. Must be in valid CIDR notation
-      with no host bits set (e.g., 172.20.0.0/16) and prefix length between /8 and /30.
-  when: inventory_hostname in groups['master_nodes']
-
-- debug:
-    var: ran_subnet
-  when: inventory_hostname in groups['master_nodes']
+# Validate SR-IOV UPF resource pools and VF MAC addresses for the built-in
+# UPF. Shared with the additional-UPF install path (5gc/upf) via the
+# preflight role so both paths accept identical configuration and cannot
+# drift. The task file checks each PF a dpdk UPF attaches through, and does
+# nothing when no UPF is in dpdk mode.
+- name: validate SR-IOV UPF resource pools for built-in UPF
+  import_role:
+    name: preflight
+    tasks_from: sriov_upf_pools.yml
 
 - name: remove /tmp/sdcore-5g-values.yaml
   file:
@@ -166,6 +64,8 @@
   template:
     src: "{{ ROOT_DIR }}/{{ core.values_file }}"
     dest: "/tmp/sdcore-5g-values.yaml"
+  vars:
+    upf: "{{ upf_instances.default }}"
   when: inventory_hostname in groups['master_nodes']
 
 - set_fact:
@@ -249,54 +149,6 @@
     var: local_sd_core_chart_path
   when: inventory_hostname in groups['master_nodes'] and core.helm.local_charts
 
-- name: read local 5gc-cp Chart.yaml
-  slurp:
-    src: /tmp/sdcore-helm-charts/5g-control-plane/Chart.yaml
-  register: core_cp_chart_yaml
-  when: inventory_hostname in groups['master_nodes'] and core.helm.local_charts
-
-- name: derive local 5gc-cp chart dependency names
-  set_fact:
-    core_cp_dependency_names: >-
-      {{
-        ((core_cp_chart_yaml.content | b64decode | from_yaml).dependencies | default([]))
-        | map(attribute='name')
-        | list
-      }}
-  when: inventory_hostname in groups['master_nodes'] and core.helm.local_charts
-
-- name: check local 5gc-cp charts directory
-  stat:
-    path: /tmp/sdcore-helm-charts/5g-control-plane/charts
-  register: core_cp_charts_dir
-  when: inventory_hostname in groups['master_nodes'] and core.helm.local_charts
-
-- name: check local 5gc-cp chart dependencies
-  find:
-    paths: /tmp/sdcore-helm-charts/5g-control-plane/charts
-    patterns: "{{ item }}-*"
-    recurse: false
-  loop: "{{ core_cp_dependency_names }}"
-  register: core_cp_chart_dependencies
-  when:
-    - inventory_hostname in groups['master_nodes']
-    - core.helm.local_charts
-    - core_cp_charts_dir.stat.exists
-    - core_cp_dependency_names | length > 0
-
-- name: require manual 5gc-cp helm dependency update when charts are missing
-  fail:
-    msg: >-
-      Missing 5g-control-plane chart dependencies under
-      /tmp/sdcore-helm-charts/5g-control-plane/charts. Run
-      'helm dep up {{ local_sd_core_chart_root }}/5g-control-plane' before
-      deploying with local SD-Core charts.
-      Missing: {{ core_cp_chart_dependencies.results | default([]) | selectattr('matched', 'equalto', 0) | map(attribute='item') | join(', ') }}.
-  when:
-    - inventory_hostname in groups['master_nodes']
-    - core.helm.local_charts
-    - not core_cp_charts_dir.stat.exists or (core_cp_chart_dependencies.results | default([]) | selectattr('matched', 'equalto', 0) | list | length) > 0
-
 - name: update aether 5gc helm dependencies
   command:
     argv:
@@ -306,10 +158,294 @@
       - "{{ local_sd_core_chart_path }}"
   when: inventory_hostname in groups['master_nodes'] and core.helm.local_charts
 
+# The mongodb-kubernetes operator's MongoDBCommunity StatefulSet requests a
+# PersistentVolumeClaim per member, and relies on the cluster having a
+# default StorageClass to dynamically provision them (the chart's generated
+# manifest sets no storageClassName). onramp/deps/k8s (RKE2) does not ship
+# one, unlike k3s, so without this the PVCs stay Pending and the mongodb-0
+# pod never schedules ("pod has unbound immediate PersistentVolumeClaims").
+# Mirrors deps/sdran/roles/platform's local-path-provisioner install; skipped
+# when some other default StorageClass is already present so we don't end up
+# with two StorageClasses both annotated as default.
+- name: check for an existing default StorageClass
+  kubernetes.core.k8s_info:
+    api_version: storage.k8s.io/v1
+    kind: StorageClass
+  register: core_storage_classes
+  when:
+    - inventory_hostname in groups['master_nodes']
+
+- name: set fact for presence of a default StorageClass
+  set_fact:
+    core_has_default_storage_class: >-
+      {%- set found = [] -%}
+      {%- for sc in core_storage_classes.resources | default([]) -%}
+      {%-   if (sc.metadata.annotations | default({})).get('storageclass.kubernetes.io/is-default-class', 'false') == 'true' -%}
+      {%-     set _ = found.append(1) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ (found | length > 0) | bool }}
+  when:
+    - inventory_hostname in groups['master_nodes']
+
+# In airgap mode a local manifest must be provided since the GitHub URL is
+# unreachable. The bootstrap bundle stages it at the path below; a custom
+# airgap toolchain can place its own copy at the same location.
+- name: resolve local-path-provisioner manifest source
+  set_fact:
+    core_lpp_manifest: >-
+      {%- if airgapped.enabled | default(false) | bool -%}
+        {{ core.get('mongodb', {}).get('operator', {}).get('lpp', {}).get('local_manifest',
+           '/var/lib/aether-ops/local-path-storage.yaml') }}
+      {%- else -%}
+        https://raw.githubusercontent.com/rancher/local-path-provisioner/{{ core.get('mongodb', {}).get('operator', {}).get('lpp', {}).get('version', 'v0.0.24') }}/deploy/local-path-storage.yaml
+      {%- endif -%}
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - not core_has_default_storage_class
+
+- name: check local-path-provisioner manifest exists (airgap)
+  stat:
+    path: "{{ core_lpp_manifest }}"
+  register: core_lpp_manifest_stat
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - not core_has_default_storage_class
+    - airgapped.enabled | default(false) | bool
+
+- name: fail when airgap local-path-provisioner manifest is missing
+  ansible.builtin.fail:
+    msg: >-
+      airgapped.enabled is true but the local-path-provisioner manifest was
+      not found at {{ core_lpp_manifest }}. The bootstrap bundle normally
+      stages this file; set core.mongodb.operator.lpp.local_manifest to
+      override the path.
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - not core_has_default_storage_class
+    - airgapped.enabled | default(false) | bool
+    - not (core_lpp_manifest_stat.stat.exists | default(false))
+
+- name: apply local-path-provisioner manifest for mongodb-kubernetes PVCs
+  command:
+    argv:
+      - kubectl
+      - apply
+      - -f
+      - "{{ core_lpp_manifest }}"
+      - --wait=true
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - not core_has_default_storage_class
+
+- name: patch local-path StorageClass as default
+  command:
+    argv:
+      - kubectl
+      - patch
+      - storageclass
+      - local-path
+      - -p
+      - '{"metadata": {"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - not core_has_default_storage_class
+
+# The 5g-control-plane chart's mongodbCommunity path only renders a
+# MongoDBCommunity custom resource; it expects the MongoDB Controllers for
+# Kubernetes (MCK) operator already watching the release namespace, exactly
+# as sdcore-helm-charts documents next to mongodbCommunity in
+# 5g-control-plane/values.yaml. Without it, the helm install below fails with
+# "no matches for kind MongoDBCommunity ... ensure CRDs are installed first".
+# Resolve the mongodb-kubernetes chart source. In airgap mode a local chart
+# directory replaces the remote helm repo; the bootstrap bundle stages the
+# chart at the default path below.
+- name: set mongodb operator chart facts
+  set_fact:
+    core_mongodb_use_local: "{{ (airgapped.enabled | default(false) | bool) and
+      (core.get('mongodb', {}).get('operator', {}).get('helm', {}).get('local_chart', '') != '') }}"
+    core_mongodb_local_chart: "{{ core.get('mongodb', {}).get('operator', {}).get('helm', {}).get('local_chart',
+      '/var/lib/aether-ops/helm-charts/mongodb-kubernetes/helm_chart') }}"
+  when:
+    - inventory_hostname in groups['master_nodes']
+
+- name: check mongodb-kubernetes local chart exists (airgap)
+  stat:
+    path: "{{ core_mongodb_local_chart }}"
+  register: core_mongodb_local_chart_stat
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - airgapped.enabled | default(false) | bool
+
+# Auto-enable local chart install when the chart directory is present on
+# disk, even if core.mongodb.operator.helm.local_chart was not explicitly
+# set. The bootstrap bundle always stages charts at the default path, so
+# this keeps the common airgap flow zero-config.
+- name: auto-detect mongodb-kubernetes local chart in airgap
+  set_fact:
+    core_mongodb_use_local: true
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - airgapped.enabled | default(false) | bool
+    - not (core_mongodb_use_local | bool)
+    - core_mongodb_local_chart_stat.stat.exists | default(false)
+
+- name: add mongodb helm repo
+  kubernetes.core.helm_repository:
+    name: mongodb
+    repo_url: "https://mongodb.github.io/helm-charts"
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - not (core_mongodb_use_local | bool)
+    - not (airgapped.enabled | default(false) | bool)
+
+- name: deploy mongodb-kubernetes operator and CRDs
+  kubernetes.core.helm:
+    update_repo_cache: "{{ not (core_mongodb_use_local | bool) }}"
+    name: mongodb-kubernetes
+    release_namespace: aether-5gc
+    create_namespace: true
+    chart_ref: >-
+      {{ core_mongodb_local_chart if (core_mongodb_use_local | bool)
+         else core.get('mongodb', {}).get('operator', {}).get('helm', {}).get('chart_ref') | default('mongodb/mongodb-kubernetes', true) }}
+    chart_version: >-
+      {{ omit if (core_mongodb_use_local | bool)
+         else core.get('mongodb', {}).get('operator', {}).get('helm', {}).get('chart_version') | default(omit, true) }}
+    values:
+      operator:
+        watchNamespace: aether-5gc
+      registry:
+        pullPolicy: IfNotPresent
+    wait: true
+    wait_timeout: "5m0s"
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - (core_mongodb_use_local | bool) or not (airgapped.enabled | default(false) | bool)
+
+- name: notice | mongodb-kubernetes operator skipped in airgap mode
+  ansible.builtin.debug:
+    msg: |
+      airgapped.enabled is true and no local mongodb-kubernetes chart was
+      found at {{ core_mongodb_local_chart }}. Set
+      core.mongodb.operator.helm.local_chart to the chart directory, or
+      pre-install the operator and its CRDs before running the 5gc role.
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - airgapped.enabled | default(false) | bool
+    - not (core_mongodb_use_local | bool)
+
+# The 5g-control-plane chart's kafka path only renders Kafka
+# and KafkaNodePool custom resources; it expects the Strimzi operator already
+# watching the release namespace. Without it, the helm install below fails
+# with "no matches for kind Kafka ... ensure CRDs are installed first".
+# Resolve the strimzi chart source, same pattern as mongodb above.
+- name: set strimzi operator chart facts
+  set_fact:
+    core_strimzi_use_local: "{{ (airgapped.enabled | default(false) | bool) and
+      (core.get('kafka', {}).get('operator', {}).get('helm', {}).get('local_chart', '') != '') }}"
+    core_strimzi_local_chart: "{{ core.get('kafka', {}).get('operator', {}).get('helm', {}).get('local_chart',
+      '/var/lib/aether-ops/helm-charts/strimzi-kafka-operator/helm-charts/helm3/strimzi-kafka-operator') }}"
+  when:
+    - inventory_hostname in groups['master_nodes']
+
+- name: check strimzi local chart exists (airgap)
+  stat:
+    path: "{{ core_strimzi_local_chart }}"
+  register: core_strimzi_local_chart_stat
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - airgapped.enabled | default(false) | bool
+
+- name: auto-detect strimzi local chart in airgap
+  set_fact:
+    core_strimzi_use_local: true
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - airgapped.enabled | default(false) | bool
+    - not (core_strimzi_use_local | bool)
+    - core_strimzi_local_chart_stat.stat.exists | default(false)
+
+- name: add strimzi helm repo
+  kubernetes.core.helm_repository:
+    name: strimzi
+    repo_url: "{{ core.get('kafka', {}).get('operator', {}).get('helm', {}).get('repo_url') | default('https://strimzi.io/charts/', true) }}"
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - not (core_strimzi_use_local | bool)
+    - not (airgapped.enabled | default(false) | bool)
+
+# Helm installs a chart's crds/ only when the CRDs don't exist yet and never
+# upgrades them, so CRDs left over from another operator version are reused as
+# is.
+- name: look up existing strimzi Kafka CRD
+  kubernetes.core.k8s_info:
+    api_version: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    name: kafkas.kafka.strimzi.io
+  register: core_strimzi_kafka_crd
+  when:
+    - inventory_hostname in groups['master_nodes']
+
+- name: fail when existing strimzi CRDs do not serve kafka.strimzi.io/v1
+  ansible.builtin.fail:
+    msg: >-
+      The cluster already has Strimzi CRDs that do not serve
+      kafka.strimzi.io/v1 (served versions:
+      {{ core_strimzi_kafka_crd.resources[0].spec.versions | selectattr('served') | map(attribute='name') | list }}),
+      which the sd-core 5g-control-plane chart needs. Helm does not replace
+      existing CRDs. Run 'make aether-5gc-uninstall' (removes the Strimzi
+      CRDs) or delete them with
+      "kubectl get crd -o name | grep strimzi.io | xargs kubectl delete",
+      then rerun the install.
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - core_strimzi_kafka_crd.resources | default([]) | length > 0
+    - "'v1' not in (core_strimzi_kafka_crd.resources[0].spec.versions | selectattr('served') | map(attribute='name') | list)"
+
+- name: deploy strimzi kafka operator and CRDs
+  kubernetes.core.helm:
+    update_repo_cache: "{{ not (core_strimzi_use_local | bool) }}"
+    name: strimzi-kafka-operator
+    release_namespace: aether-5gc
+    create_namespace: true
+    chart_ref: >-
+      {{ core_strimzi_local_chart if (core_strimzi_use_local | bool)
+         else core.get('kafka', {}).get('operator', {}).get('helm', {}).get('chart_ref') | default('strimzi/strimzi-kafka-operator', true) }}
+    chart_version: >-
+      {{ omit if (core_strimzi_use_local | bool)
+         else core.get('kafka', {}).get('operator', {}).get('helm', {}).get('chart_version') | default(omit, true) }}
+    values:
+      image:
+        imagePullPolicy: IfNotPresent
+    # No watchNamespaces: the operator watches its release namespace
+    # (aether-5gc) by default. Listing that same namespace explicitly makes
+    # the chart render every RoleBinding twice, and the install fails with
+    # "rolebindings ... already exists".
+    wait: true
+    wait_timeout: "5m0s"
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - (core_strimzi_use_local | bool) or not (airgapped.enabled | default(false) | bool)
+
+- name: notice | strimzi kafka operator skipped in airgap mode
+  ansible.builtin.debug:
+    msg: |
+      airgapped.enabled is true and no local strimzi chart was found at
+      {{ core_strimzi_local_chart }}. Set
+      core.kafka.operator.helm.local_chart to the chart directory, or
+      pre-install the operator and its CRDs before running the 5gc role.
+  when:
+    - inventory_hostname in groups['master_nodes']
+    - airgapped.enabled | default(false) | bool
+    - not (core_strimzi_use_local | bool)
+
 # TODO: add systems check to avoid issues (e.g., mongodb needing avx support)
 - name: deploy aether 5gc
   block:
+    # Render helm-diff server-side so `lookup` works on upgrade (Helm 3.13+).
     - name: deploy aether 5gc
+      environment:
+        HELM_DIFF_USE_UPGRADE_DRY_RUN: "true"
       kubernetes.core.helm:
         update_repo_cache: "{{ core_helm_requires_repo_update }}"
         name: sd-core
@@ -396,6 +532,21 @@
         - ((item.status.phase | default('')) != 'Running') or
           ((item.status.conditions | default([]) | selectattr('type', 'equalto', 'Ready') | selectattr('status', 'equalto', 'True') | list | length) == 0)
       ignore_errors: yes
+
+    # Nothing recovered when no pod was restarted: re-raise the helm failure.
+    - name: fail loudly when helm deploy failed and the rescue restarted no pods
+      ansible.builtin.fail:
+        msg: |-
+          sd-core helm deploy failed and the rescue restarted no pods in
+          aether-5gc (every pod was Ready, or the unready ones were already
+          terminating or could not be deleted), so it recovered nothing.
+
+          Original failure in task '{{ ansible_failed_task.name | default('unknown', true) }}':
+          {{ ansible_failed_result.msg | default('', true)
+             | default(ansible_failed_result | default({}, true) | to_nice_yaml, true) }}
+      when:
+        - inventory_hostname in groups['master_nodes']
+        - (pod_restart.results | default([]) | selectattr('changed', 'defined') | selectattr('changed') | list | length) == 0
 
     # kubernetes.core.k8s_info's own wait/wait_condition retries the list
     # query (until it is non-empty) and then waits per-pod for the Ready

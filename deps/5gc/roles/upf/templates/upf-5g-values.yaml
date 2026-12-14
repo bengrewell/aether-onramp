@@ -6,6 +6,12 @@
 # Override values for omec-user-plane Helm Chart
 # https://github.com/omec-project/sdcore-helm-charts/blob/main/bess-upf/values.yaml
 enable: true
+# Schedule the UPF on the node labelled node-role.aetherproject.org/upf=true
+# (the master), as the built-in UPF is: its routes below, the interfaces its
+# networks attach to and its route and NAT unit all come from that node, where
+# these values are rendered.
+nodeSelectors:
+  enabled: true
 resources:
   enabled: false
 # images:
@@ -18,36 +24,44 @@ config:
   upf:
     name: "aether-upf"
     sriov:
-      enabled: {{ (core.upf.mode == 'dpdk') | ternary('true', 'false') }}
+      enabled: {{ (upf.mode == 'dpdk') | ternary('true', 'false') }}
     hugepage:
-      enabled: {{ (core.upf.mode == 'dpdk') | ternary('true', 'false') }}
+      enabled: {{ (upf.mode == 'dpdk') | ternary('true', 'false') }}
     routes:
       - to: {{ ansible_default_ipv4.address }}
         via: 169.254.1.1
-    enb:
-      subnet: {{ ran_subnet }} # Subnet for the gNB network
+{# The node reaches its pods from its node-ip (ansible_host, as in the rke2 config), which can differ from
+   the default-route address. Without this route the replies to it, such as the bessd liveness probe, would
+   follow the ran_subnet route into the access network whenever ran_subnet holds the node-ip. #}
+{% set upf_node_ip = ansible_host | default('', true) | string %}
+{% if upf_node_ip is match('^[0-9]+(\\.[0-9]+){3}$') and not upf_node_ip.startswith('127.') and upf_node_ip != ansible_default_ipv4.address %}
+      - to: {{ upf_node_ip }}
+        via: 169.254.1.1
+{% endif %}
+    ran:
+      subnet: {{ upf.access.ran_subnet }} # Subnet for the gNB network
     access:
       ipam: static
-      cniPlugin: {{ 'vfioveth' if core.upf.mode == 'dpdk' else 'macvlan' }}
-{% if core.upf.mode == 'dpdk' %}
-      resourceName: "intel.com/intel_sriov_vfio_access"
+      cniPlugin: {{ upf.access.cni }}
+{% if upf.mode == 'dpdk' %}
+      resourceName: {{ upf.access.resource_name | to_json }}
 {% endif %}
-      iface: {{ core.data_iface }}
-      gateway: {{ access_gw }}
-      ip: {{ upf_access_ip }}
+      iface: {{ upf.access.iface }}
+      gateway: {{ upf.access.gateway }}
+      ip: {{ upf.access.ip_cidr }}
     core:
       ipam: static
-      cniPlugin: {{ 'vfioveth' if core.upf.mode == 'dpdk' else 'macvlan' }}
-{% if core.upf.mode == 'dpdk' %}
-      resourceName: "intel.com/intel_sriov_vfio_core"
+      cniPlugin: {{ upf.core.cni }}
+{% if upf.mode == 'dpdk' %}
+      resourceName: {{ upf.core.resource_name | to_json }}
 {% endif %}
-      iface: {{ core.data_iface }}
-      gateway: {{ core_gw }}
-      ip: {{ upf_core_ip }}
+      iface: {{ upf.core.iface }}
+      gateway: {{ upf.core.gateway }}
+      ip: {{ upf.core.ip_cidr }}
     closedLoop: {{ core.closed_loop | default('false') | lower }}
     cfgFiles:
       upf.jsonc:
-        mode: {{ core.upf.mode }}
+        mode: {{ upf.mode }}
         hwcksum: true
         log_level: "info"
         measure_upf: true
@@ -61,8 +75,10 @@ config:
         cpiface:
           hostname: "upf"
           #http_port: "8080"
-          enable_ue_ip_alloc: true    # If true, UPF allocates address from following pool
-          ue_ip_pool: {{ upf_ue_ip_pool }} # IP pool used UEs if enable_ue_ip_alloc=true
+          enable_ue_ip_alloc: true    # If true, UPF allocates addresses from the pool of the session's DNN
+          ue_ip_pools:                # One pool per DNN, used if enable_ue_ip_alloc=true
+            - dnn: {{ upf.dnn | default('internet') | to_json }}
+              pool: {{ upf.ue_ip_pool | to_json }}
         slice_rate_limit_config:       # Slice-level rate limiting
           # Uplink
           n6_bps: 10000000000          # 10Gbps

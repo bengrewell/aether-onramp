@@ -2,9 +2,9 @@ gnb_id: "{{ gnb_id }}"                         # Optional UINT (411). Sets the n
 
 cu_cp:
   amf:
-    addr: "{{ core.amf.ip }}"                 # The address or hostname of the AMF.
+    addrs: "{{ core.amf.ip }}"                 # The address or hostname of the AMF.
     port: 38412
-    bind_addr: "{{ gnb_ip }}"            # A local IP that the gNB binds to for traffic from the AMF.
+    bind_addrs: "{{ gnb_ip }}"            # A local IP that the gNB binds to for traffic from the AMF.
     supported_tracking_areas:
       - tac: 1
         plmn_list:
@@ -17,8 +17,8 @@ ru_sdr:
   device_driver: zmq                # The RF driver name.
   device_args: tx_port=tcp://127.0.0.1:2000,rx_port=tcp://127.0.0.1:2001,base_srate=23.04e6 # Optionally pass arguments to the selected RF driver.
   srate: 23.04                      # RF sample rate might need to be adjusted according to selected bandwidth.
-  tx_gain: 75                       # Transmit gain of the RF might need to adjusted to the given situation.
-  rx_gain: 75                       # Receive gain of the RF might need to adjusted to the given situation.
+  tx_gain: 0                        # Transmit gain of the RF might need to adjusted to the given situation.
+  rx_gain: 0                        # Receive gain of the RF might need to adjusted to the given situation.
 
 cell_cfg:
   dl_arfcn: 368500                  # ARFCN of the downlink carrier (center frequency).
@@ -47,7 +47,7 @@ log:
   hex_max_size: 0
 
 pcap:
-  mac_enable: false                 # Set to true to enable MAC-layer PCAPs.
-  mac_filename: /tmp/gnb_mac.pcap   # Path where the MAC PCAP is stored.
-  ngap_enable: false                # Set to true to enable NGAP PCAPs.
-  ngap_filename: /tmp/gnb_ngap.pcap # Path where the NGAP PCAP is stored.
+  mac_enable: false                           # Set to true to enable MAC-layer PCAPs.
+  mac_filename: /var/log/ocudu/gnb_mac.pcap   # Path where the MAC PCAP is stored.
+  ngap_enable: false                          # Set to true to enable NGAP PCAPs.
+  ngap_filename: /var/log/ocudu/gnb_ngap.pcap # Path where the NGAP PCAP is stored.

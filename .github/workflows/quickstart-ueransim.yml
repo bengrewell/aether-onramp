@@ -22,10 +22,11 @@ on:
           - "all"
           - "ubuntu-22.04"
           - "ubuntu-24.04"
+          - "ubuntu-26.04"
       ueransim_image:
         description: "UERANSIM image to test"
         required: false
-        default: "aetherproject/ueransim:rel-1.0.0"
+        default: "aetherproject/ueransim:rel-1.1.0"
         type: string
 
 jobs:
@@ -62,7 +63,7 @@ jobs:
           elif ubuntu_version != "all":
               matrix = {"runner_label": [ubuntu_version]}
           else:
-              matrix = {"runner_label": ["ubuntu-22.04", "ubuntu-24.04"]}
+              matrix = {"runner_label": ["ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04"]}
 
           print(f"matrix={json.dumps(matrix)}")
           PY
@@ -82,7 +83,7 @@ jobs:
         sed -i "s/10.76.28.113/$MYIP/" vars/main.yml
         sed -i "s/10.76.28.111/$MYIP/" vars/main.yml
         sed -i "s/ens18/$MYIFC/g" vars/main.yml
-        sed -i "s|aetherproject/ueransim:rel-1.0.0|${{ github.event.inputs.ueransim_image || 'aetherproject/ueransim:rel-1.0.0' }}|" vars/main.yml
+        sed -i "s|aetherproject/ueransim:rel-1.1.0|${{ github.event.inputs.ueransim_image || 'aetherproject/ueransim:rel-1.1.0' }}|" vars/main.yml
         git diff vars/main.yml
       install_commands: |
         make aether-k8s-install

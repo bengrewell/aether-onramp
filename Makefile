@@ -1,6 +1,6 @@
 #### Variables ####
 
-export ROOT_DIR ?= $(PWD)
+export ROOT_DIR ?= $(CURDIR)
 export AETHER_ROOT_DIR ?= $(ROOT_DIR)
 
 export SDRAN_ROOT_DIR ?= $(AETHER_ROOT_DIR)/deps/sdran
@@ -14,6 +14,7 @@ export SRSRAN_ROOT_DIR ?= $(AETHER_ROOT_DIR)/deps/srsran
 export OCUDU_ROOT_DIR ?= $(AETHER_ROOT_DIR)/deps/ocudu
 export UERANSIM_ROOT_DIR ?= $(AETHER_ROOT_DIR)/deps/ueransim
 export N3IWF_ROOT_DIR ?= $(AETHER_ROOT_DIR)/deps/n3iwf
+export IMS_ROOT_DIR ?= $(AETHER_ROOT_DIR)/deps/ims
 export K8S_ROOT_DIR ?= $(AETHER_ROOT_DIR)/deps/k8s
 
 export ANSIBLE_NAME ?= ansible-aether
@@ -58,6 +59,8 @@ aether-oscric-ric-install: oscric-ric-install
 aether-oscric-ric-uninstall: oscric-ric-uninstall
 aether-n3iwf-install: n3iwf-install
 aether-n3iwf-uninstall: n3iwf-uninstall
+aether-ims-install: ims-install
+aether-ims-uninstall: ims-uninstall
 
 #### Shortcut for QuickStart Only ####
 aether-install: k8s-install 5gc-install gnbsim-install amp-install
@@ -72,7 +75,7 @@ aether-4gc-uninstall: 4gc-core-uninstall 5gc-router-uninstall
 aether-5gc-reset: 5gc-core-reset
 aether-4gc-reset: 4gc-core-uninstall 4gc-core-install
 aether-gnbsim-run: gnbsim-simulator-run
-aether-add-upfs: 5gc-upf-install
+aether-add-upfs: 5gc-router-install 5gc-upf-install
 aether-remove-upfs: 5gc-upf-uninstall
 aether-ueransim-run: ueransim-run
 aether-ueransim-stop: ueransim-stop
@@ -123,6 +126,10 @@ aether-ueransim-stop: ueransim-stop
 
 # 	gnbsim-simulator-start
 
+### Provision the IMS (blueprint main-ims.yml) ###
+# 	ims-install        (after 5gc-install)
+# 	ims-uninstall
+
 ### Provision and run ueransim     ###
 # 	ueransim-install
 # 	ueransim-run
@@ -142,3 +149,4 @@ include $(SDRAN_ROOT_DIR)/Makefile
 include $(UERANSIM_ROOT_DIR)/Makefile
 include $(OSCRIC_ROOT_DIR)/Makefile
 include $(N3IWF_ROOT_DIR)/Makefile
+include $(IMS_ROOT_DIR)/Makefile
