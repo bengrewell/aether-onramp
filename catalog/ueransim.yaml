@@ -82,8 +82,6 @@ defaults:
       name: ueransim
     network:
       name: host
-  gnb:
-    ip: "172.20.0.2"
   servers:
     "0":
       gnb: "deps/ueransim/config/custom-gnb.yaml"
