@@ -182,6 +182,81 @@ schema:
           type: string
           description: Service externalTrafficPolicy for the AMF N2 Service
           enum: [Cluster, Local]
+    mongodb:
+      type: object
+      description: MongoDB of the core, run by the MongoDB Kubernetes operator
+      properties:
+        members:
+          type: integer
+          description: Replica set members; unset keeps the chart's default
+        arbiters:
+          type: integer
+          description: Replica set arbiters; unset keeps the chart's default
+        resources:
+          type: object
+          additionalProperties: true
+          description: mongod and agent requests/limits in the sd-core chart's mongodb.resources layout; unset keeps the chart's default
+        operator:
+          type: object
+          description: The MongoDB Kubernetes operator, installed before the core
+          properties:
+            helm:
+              type: object
+              properties:
+                chart_ref:
+                  type: string
+                  description: Operator chart reference
+                chart_version:
+                  type: string
+                  description: Operator chart version; empty installs the latest
+                local_chart:
+                  type: string
+                  description: Path of a local copy of the operator chart, used when airgapped
+            lpp:
+              type: object
+              description: local-path-provisioner, installed as the default StorageClass when the cluster has none
+              properties:
+                version:
+                  type: string
+                  description: local-path-provisioner release
+                local_manifest:
+                  type: string
+                  description: Path of a local copy of its manifest, used when airgapped
+    kafka:
+      type: object
+      description: Kafka of the core, run by the Strimzi operator
+      properties:
+        operator:
+          type: object
+          description: The Strimzi Kafka operator, installed before the core
+          properties:
+            helm:
+              type: object
+              properties:
+                repo_url:
+                  type: string
+                  description: Helm repository of the operator chart
+                chart_ref:
+                  type: string
+                  description: Operator chart reference
+                chart_version:
+                  type: string
+                  description: Operator chart version; empty installs the latest
+                local_chart:
+                  type: string
+                  description: Path of a local copy of the operator chart, used when airgapped
+    ims:
+      type: object
+      description: >-
+        Core settings for an IMS (deps/ims). Present only when an IMS is
+        deployed; the IMS itself is configured under the top-level ims section.
+      properties:
+        pcscf_ip:
+          type: string
+          description: Address of the node that runs the P-CSCF, given to the UEs of the IMS DNN
+        ue_ip_pool_ims:
+          type: string
+          description: UE address pool of the IMS DNN in CIDR notation; the master node routes it to the default UPF
 
 defaults:
   values_file: "deps/5gc/roles/core/templates/sdcore-5g-values.yaml"
